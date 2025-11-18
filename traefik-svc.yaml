@@ -15,7 +15,7 @@ metadata:
   resourceVersion: "1535"
   uid: 131b4c57-3bde-4045-93d9-c2915b6d3027
 spec:
-  allocateLoadBalancerNodePorts: true
+  # allocateLoadBalancerNodePorts: true
   clusterIP: 20.96.88.196
   clusterIPs:
   - 20.96.88.196

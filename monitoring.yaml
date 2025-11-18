@@ -1,10 +1,12 @@
+# monitoring.yaml (hostPath 및 Traefik 적용 버전)
+
 # 1. 모니터링용 네임스페이스
 apiVersion: v1
 kind: Namespace
 metadata:
   name: monitoring
 ---
-# 2. Prometheus RBAC (cAdvisor 접근용 nodes/proxy 포함)
+# 2. Prometheus RBAC
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -43,7 +45,7 @@ subjects:
   name: prometheus-sa
   namespace: monitoring
 ---
-# 3. Kube-State-Metrics RBAC (쿠버네티스 오브젝트 수집용)
+# 3. Kube-State-Metrics RBAC
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -114,7 +116,7 @@ subjects:
   name: kube-state-metrics
   namespace: monitoring
 ---
-# 4. Promtail RBAC (로그 수집기용)
+# 4. Promtail RBAC
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -147,75 +149,9 @@ subjects:
   name: promtail-sa
   namespace: monitoring
 ---
-# 5. [수정] NFS 영구 볼륨 (PV) - Prometheus용
-apiVersion: v1
-kind: PersistentVolume
-metadata:
-  name: prometheus-pv
-  labels:
-    app: prometheus-storage # ⬅️ [추가] PVC와 짝지을 라벨
-spec:
-  storageClassName: ""
-  capacity:
-    storage: 20Gi
-  accessModes:
-    - ReadWriteOnce
-  nfs:
-    server: 192.168.0.215
-    path: "/nfs-storage/prometheus"
----
-# 6. [수정] NFS 영구 볼륨 (PV) - Loki용
-apiVersion: v1
-kind: PersistentVolume
-metadata:
-  name: loki-pv
-  labels:
-    app: loki-storage # ⬅️ [추가] PVC와 짝지을 라벨
-spec:
-  storageClassName: ""
-  capacity:
-    storage: 20Gi
-  accessModes:
-    - ReadWriteOnce
-  nfs:
-    server: 192.168.0.215
-    path: "/nfs-storage/loki"
----
-# 7. [수정] 영구 볼륨 요청 (PVC) - Prometheus용
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: prometheus-pvc
-  namespace: monitoring
-spec:
-  storageClassName: ""
-  accessModes:
-    - ReadWriteOnce
-  resources:
-    requests:
-      storage: 20Gi
-  selector: # ⬅️ [추가] 'prometheus-storage' 라벨이 있는 PV하고만 연결
-    matchLabels:
-      app: prometheus-storage
----
-# 8. [수정] 영구 볼륨 요청 (PVC) - Loki용
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: loki-pvc
-  namespace: monitoring
-spec:
-  storageClassName: ""
-  accessModes:
-    - ReadWriteOnce
-  resources:
-    requests:
-      storage: 20Gi
-  selector: # ⬅️ [추가] 'loki-storage' 라벨이 있는 PV하고만 연결
-    matchLabels:
-      app: loki-storage
----
-# 9. Node Exporter (DaemonSet) - 마스터 노드 포함
+# (기존 5~8번 PV/PVC 섹션은 hostPath 사용으로 인해 제거됨)
+
+# 9. Node Exporter (DaemonSet)
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
@@ -335,7 +271,7 @@ data:
           action: keep
           regex: kube-state-metrics-svc
 ---
-# 12. Prometheus Deployment (NFS PVC 사용)
+# 12. Prometheus Deployment (hostPath 적용)
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -375,11 +311,13 @@ spec:
       - name: prometheus-config-volume
         configMap:
           name: prometheus-config
+      # ◀◀◀ hostPath로 변경 ◀◀◀
       - name: prometheus-storage-volume
-        persistentVolumeClaim:
-          claimName: prometheus-pvc
+        hostPath:
+          path: /data/prometheus
+          type: DirectoryOrCreate
 ---
-# 13. Prometheus Service (Grafana가 사용)
+# 13. Prometheus Service
 apiVersion: v1
 kind: Service
 metadata:
@@ -454,28 +392,30 @@ spec:
         configMap:
           name: grafana-datasources
 ---
-# 16. Grafana Service (Ingress가 사용)
+# 16. Grafana Service
 apiVersion: v1
 kind: Service
 metadata:
   name: grafana-svc
   namespace: monitoring
 spec:
+  type: NodePort
   selector:
     app: grafana
   ports:
   - name: http
     port: 3000
     targetPort: 3000
+    nodePort: 31000
 ---
-# 17. Grafana Ingress (외부 접속용)
+# 17. Grafana Ingress (Traefik 적용)
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: grafana-ingress
   namespace: monitoring
 spec:
-  ingressClassName: nginx
+  ingressClassName: traefik # ◀◀◀ nginx -> traefik 수정
   rules:
   - host: grafana.k8s.local
     http:
@@ -584,7 +524,7 @@ data:
       reject_old_samples_max_age: 168h
       allow_structured_metadata: false
 ---
-# 21. Loki Deployment (NFS PVC 사용)
+# 21. Loki Deployment (hostPath 적용)
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -619,9 +559,11 @@ spec:
         - name: loki-config-volume
           configMap:
             name: loki-config
+        # ◀◀◀ hostPath로 변경 ◀◀◀
         - name: loki-storage-volume
-          persistentVolumeClaim:
-            claimName: loki-pvc
+          hostPath:
+            path: /data/loki
+            type: DirectoryOrCreate
 ---
 # 22. Loki Service
 apiVersion: v1

@@ -63,3 +63,42 @@ spec:
             path: /mnt/data/mongodb-data 
             type: DirectoryOrCreate
         # mongo-keyfile-volume 정의 제거
+---
+# 6. MongoDB 자동 초기화 Job (추가됨)
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: mongodb-init-job
+  namespace: db-ns
+spec:
+  template:
+    spec:
+      containers:
+      - name: mongo-init
+        image: mongo:8
+        command:
+        - bash
+        - -c
+        - |
+          echo "Waiting for MongoDB to be ready..."
+          # 1. MongoDB 접속 가능할 때까지 대기
+          until mongosh --host mongodb-0.mongo-svc.db-ns.svc.cluster.local:27017 --eval "print(\"waited for connection\")"; do sleep 2; done
+          
+          echo "Initializing Replica Set..."
+          # 2. rs.initiate() 실행 (이미 초기화된 경우 에러 무시)
+          mongosh --host mongodb-0.mongo-svc.db-ns.svc.cluster.local:27017 --eval '
+            try {
+              rs.initiate({
+                _id: "rs0",
+                members: [{ _id: 0, host: "mongodb-0.mongo-svc.db-ns.svc.cluster.local:27017" }]
+              });
+              print("Replica Set initialized successfully.");
+            } catch (e) {
+              if (e.codeName === "AlreadyInitialized") {
+                print("Replica Set is already initialized.");
+              } else {
+                throw e;
+              }
+            }
+          '
+      restartPolicy: OnFailure
